@@ -1,65 +1,138 @@
-
 from flask import Flask, request, redirect, make_response
+import os
 import uuid
 import time
 
 app = Flask(__name__)
 
-LEVEL = "EASY"
-POINTS_PER_WORD = 10
+HOST_PIN = "teacher"
 WRONG_PENALTY = 2
 REVEAL_PENALTY = 5
+
 players = {}
+game = {"round": None, "started": 0}       # round = 0, 1, 2 or None for the lobby
 
-# ---------------------------------------------------------------- the puzzle
+# ---------------------------------------------------------------- the puzzles
 
-GRID = [
-    "..CHOICE.",
-    "W......Q.",
-    "A......U.",
-    "N..MARGIN",
-    "T..A...T.",
-    "SCARCITY.",
-    "...K.....",
-    "INCENTIVE",
-    "...T.R...",
-    "....MACRO",
-    ".....D...",
-    ".....E...",
-    "....GOODS",
-    ".....F...",
-    ".....F...",
+PUZZLES = [
+    {
+        "name": "Round 1 - MODULE 1",
+        "level": "EASY",
+        "points": 10,
+        "minutes": 8,
+        "grid": [
+            "..CHOICE.",
+            "W......Q.",
+            "A......U.",
+            "N..MARGIN",
+            "T..A...T.",
+            "SCARCITY.",
+            "...K.....",
+            "INCENTIVE",
+            "...T.R...",
+            "....MACRO",
+            ".....D...",
+            ".....E...",
+            "....GOODS",
+            ".....F...",
+            ".....F...",
+        ],
+        "clues": {
+            (1, "across"): "What scarcity forces every person and society to make",
+            (2, "down"):   "Fairness in how the pie is divided, often traded off against efficiency",
+            (3, "down"):   "Human desires; in economics they are unlimited",
+            (4, "across"): "Rational people think at the ___ (Mankiw's third principle)",
+            (4, "down"):   "Usually a good way to organise economic activity, says Mankiw",
+            (5, "across"): "The core economic problem created by limited resources",
+            (6, "across"): "People respond to this: a reward or penalty that changes behaviour",
+            (7, "down"):   "What you accept when you give up one thing to get another",
+            (8, "across"): "Branch of economics studying the economy as a whole",
+            (9, "across"): "Tangible items produced to satisfy wants, unlike services",
+        },
+    },
+    {
+        "name": "Round 2 - Demand Analysis",
+        "level": "INTERMEDIATE",
+        "points": 20,
+        "minutes": 10,
+        "grid": [
+            ".S......DEMAND",
+            ".U...M...Q....",
+            "ORDINAL..U...I",
+            ".P...R..GIFFEN",
+            ".L...G...L...F",
+            "SUBSTITUTION.E",
+            ".S...N...B...R",
+            ".....A...R...I",
+            "....ELASTIC..O",
+            ".........U...R",
+            ".....INCOME...",
+        ],
+        "clues": {
+            (1,  "down"):   "Extra amount a consumer would have paid, minus what they actually paid",
+            (2,  "across"): "Curve showing quantities demanded at various prices",
+            (3,  "down"):   "Point where demand and supply curves intersect",
+            (4,  "down"):   "Satisfaction gained from consuming one additional unit",
+            (5,  "across"): "Approach where consumers rank their wants",
+            (6,  "down"):   "Concept of buying less of an item as income rises",
+            (7,  "across"): "A good bought more as price rises, defying normal demand",
+            (8,  "across"): "Change in demand due to an item becoming cheaper relative to others",
+            (9,  "across"): "Highly responsive to price changes",
+            (10, "across"): "Elasticity measuring demand's response to a change in income",
+        },
+    },
+    {
+        "name": "Round 3 - Consumer Behaviour",
+        "level": "HARD",
+        "points": 30,
+        "minutes": 12,
+        "grid": [
+            "..S............",
+            "..U.....B.G....",
+            "..B.....UTILITY",
+            "..S.....D.F....",
+            "M.T..H..G.F....",
+            "A.INDIFFERENCE.",
+            "R.T..C..T.N.O..",
+            "SLUTSKY.....N..",
+            "H.T..S......V..",
+            "A.I.........E..",
+            "L.O.........X..",
+            "L.N............",
+        ],
+        "clues": {
+            (1, "down"):   "Change in consumption caused by a relative price change, abstracting from the change in real income",
+            (2, "down"):   "Constraint determining the maximum combinations of two goods a consumer can afford",
+            (3, "down"):   "Good whose income effect is strong enough to outweigh its substitution effect",
+            (4, "across"): "What consumption provides to a consumer",
+            (5, "down"):   "Economist who formalised utility analysis in terms of measurable satisfaction",
+            (6, "down"):   "Economist associated with a compensated demand approach that holds utility constant",
+            (7, "across"): "Locus of bundles a rational consumer ranks equally",
+            (8, "down"):   "Characteristic of indifference curves arising from diminishing willingness to substitute",
+            (9, "across"): "Economist associated with measuring substitution effects while maintaining purchasing power",
+        },
+    },
 ]
 
-ROWS = len(GRID)
-COLS = len(GRID[0])
 
-CLUES = {
-    (1, "across"): "What scarcity forces every person and society to make",
-    (2, "down"):   "Fairness in how the pie is divided, often traded off against efficiency",
-    (3, "down"):   "Human desires; in economics they are unlimited",
-    (4, "across"): "Rational people think at the ___ (Mankiw's third principle)",
-    (4, "down"):   "Usually a good way to organise economic activity, says Mankiw",
-    (5, "across"): "The core economic problem created by limited resources",
-    (6, "across"): "People respond to this: a reward or penalty that changes behaviour",
-    (7, "down"):   "What you accept when you give up one thing to get another",
-    (8, "across"): "Branch of economics studying the economy as a whole",
-    (9, "across"): "Tangible items produced to satisfy wants, unlike services",
-}
+# ---------------------------------------------------------------- puzzle logic
 
-
-def find_entries():
+def find_entries(puzzle):
+    grid = puzzle["grid"]
+    rows = len(grid)
+    cols = len(grid[0])
     entries = []
     number = 0
-    for r in range(ROWS):
-        for c in range(COLS):
-            if GRID[r][c] == ".":
+
+    for r in range(rows):
+        for c in range(cols):
+            if grid[r][c] == ".":
                 continue
 
-            left_blank = (c == 0) or GRID[r][c - 1] == "."
-            right_open = (c + 1 < COLS) and GRID[r][c + 1] != "."
-            above_blank = (r == 0) or GRID[r - 1][c] == "."
-            below_open = (r + 1 < ROWS) and GRID[r + 1][c] != "."
+            left_blank = (c == 0) or grid[r][c - 1] == "."
+            right_open = (c + 1 < cols) and grid[r][c + 1] != "."
+            above_blank = (r == 0) or grid[r - 1][c] == "."
+            below_open = (r + 1 < rows) and grid[r + 1][c] != "."
 
             starts_across = left_blank and right_open
             starts_down = above_blank and below_open
@@ -70,8 +143,8 @@ def find_entries():
                 if starts_across:
                     word = ""
                     cc = c
-                    while cc < COLS and GRID[r][cc] != ".":
-                        word += GRID[r][cc]
+                    while cc < cols and grid[r][cc] != ".":
+                        word += grid[r][cc]
                         cc += 1
                     entries.append({"number": number, "direction": "across",
                                     "row": r, "col": c, "answer": word})
@@ -79,8 +152,8 @@ def find_entries():
                 if starts_down:
                     word = ""
                     rr = r
-                    while rr < ROWS and GRID[rr][c] != ".":
-                        word += GRID[rr][c]
+                    while rr < rows and grid[rr][c] != ".":
+                        word += grid[rr][c]
                         rr += 1
                     entries.append({"number": number, "direction": "down",
                                     "row": r, "col": c, "answer": word})
@@ -108,26 +181,37 @@ def typed_word(letters, entry):
     return word
 
 
-def solved_cells(player):
-    cells = []
-    for entry in find_entries():
-        if entry_key(entry) in player["solved"]:
-            cells += cells_of(entry)
-    return cells
+# ---------------------------------------------------------------- game state
+
+def seconds_left():
+    if game["round"] is None:
+        return 0
+    limit = PUZZLES[game["round"]]["minutes"] * 60
+    left = int(game["started"] + limit - time.time())
+    if left < 0:
+        return 0
+    return left
 
 
-def revealed_cells(player):
-    cells = []
-    for entry in find_entries():
-        if entry_key(entry) in player["revealed"]:
-            cells += cells_of(entry)
-    return cells
+def round_is_live():
+    return game["round"] is not None and seconds_left() > 0
 
 
-def elapsed_seconds(player):
-    if player["last_correct"] is None:
-        return None
-    return int(player["last_correct"] - player["started"])
+def progress_for(player, round_number):
+    if round_number not in player["rounds"]:
+        player["rounds"][round_number] = {"letters": {}, "solved": [],
+                                          "revealed": [], "wrong": {}}
+    return player["rounds"][round_number]
+
+
+def finished_count(round_number):
+    total = len(find_entries(PUZZLES[round_number]))
+    done = 0
+    for player in players.values():
+        progress = player["rounds"].get(round_number)
+        if progress and len(progress["solved"]) == total:
+            done += 1
+    return done
 
 
 def format_time(seconds):
@@ -136,41 +220,69 @@ def format_time(seconds):
     return str(seconds // 60) + "m " + str(seconds % 60) + "s"
 
 
+def total_seconds(player):
+    """How long this player took to earn their points, added up across rounds.
+
+    For each round they scored in, we count the seconds from the round starting
+    to their last correct answer in it. Lower is faster. Someone who has never
+    answered correctly gets a huge number so they sort to the bottom.
+    """
+    if not player["round_seconds"]:
+        return 9999999999
+    return sum(player["round_seconds"].values())
+
+
 def ranked_players():
     everyone = list(players.values())
-    everyone.sort(key=lambda p: (-p["score"], p["last_correct"] or 9999999999))
+    everyone.sort(key=lambda p: (-p["score"], total_seconds(p)))
     return everyone
 
 
+def board_time(player):
+    if not player["round_seconds"]:
+        return "-"
+    return format_time(int(total_seconds(player)))
+
+
 def leaderboard_html(me):
-    html = "<table class='board'><tr><th>#</th><th>Name</th><th>Score</th><th>Time</th></tr>"
+    html = "<table class='board'><tr><th>#</th><th>Name</th><th>Score</th><th>Time taken</th></tr>"
     place = 0
     for player in ranked_players():
         place += 1
-        row = "<tr>"
-        if player is me:
-            row = "<tr class='me'>"
+        row = "<tr class='me'>" if player is me else "<tr>"
         html += (row + "<td>" + str(place) + "</td><td>" + player["name"] + "</td><td>"
-                 + str(player["score"]) + "</td><td>"
-                 + format_time(elapsed_seconds(player)) + "</td></tr>")
+                 + str(player["score"]) + "</td><td>" + board_time(player) + "</td></tr>")
     return html + "</table>"
 
 
-def grid_html(letters, locked, revealed):
+# ---------------------------------------------------------------- page pieces
+
+def grid_html(puzzle, progress):
+    entries = find_entries(puzzle)
+    grid = puzzle["grid"]
+
     numbers = {}
-    for entry in find_entries():
+    for entry in entries:
         numbers[(entry["row"], entry["col"])] = entry["number"]
 
+    locked = []
+    revealed = []
+    for entry in entries:
+        if entry_key(entry) in progress["solved"]:
+            locked += cells_of(entry)
+        if entry_key(entry) in progress["revealed"]:
+            revealed += cells_of(entry)
+
     html = "<table class='grid'>"
-    for r in range(ROWS):
+    for r in range(len(grid)):
         html += "<tr>"
-        for c in range(COLS):
-            if GRID[r][c] == ".":
+        for c in range(len(grid[0])):
+            if grid[r][c] == ".":
                 html += "<td class='block'></td>"
             else:
                 label = numbers.get((r, c), "")
                 key = str(r) + "-" + str(c)
-                typed = letters.get(key, "")
+                typed = progress["letters"].get(key, "")
                 css = "cell"
                 extra = ""
                 if key in locked:
@@ -185,16 +297,16 @@ def grid_html(letters, locked, revealed):
     return html + "</table>"
 
 
-def clue_html(direction, player):
+def clue_html(puzzle, progress, direction):
     html = "<h3>" + direction.capitalize() + "</h3><ul>"
-    for entry in find_entries():
+    for entry in find_entries(puzzle):
         if entry["direction"] != direction:
             continue
         key = entry_key(entry)
-        clue = CLUES[(entry["number"], entry["direction"])]
+        clue = puzzle["clues"][(entry["number"], entry["direction"])]
         html += ("<li><b>" + str(entry["number"]) + "</b> " + clue
                  + " (" + str(len(entry["answer"])) + ") ")
-        if key in player["solved"]:
+        if key in progress["solved"]:
             html += "<span class='tick'>done</span>"
         else:
             html += ("<button type='submit' form='playform' name='reveal' value='" + key
@@ -203,33 +315,11 @@ def clue_html(direction, player):
     return html + "</ul>"
 
 
-# ---------------------------------------------------------------- the pages
-
-JOIN_PAGE = """
-<!doctype html>
-<html>
-<head>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-</head>
-<body>
-  <h1>Crossword Battle</h1>
-  <form method="POST" action="/join">
-    <p><input name="name" placeholder="Your name"></p>
-    <p><button type="submit">Join</button></p>
-  </form>
-  <p style="color:red">{message}</p>
-</body>
-</html>
-"""
-
-PLAY_PAGE = """
-<!doctype html>
-<html>
-<head>
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <style>
+STYLE = """
     body { font-family: sans-serif; padding: 10px; }
-    h1.level { letter-spacing: 3px; color: #2b6cb0; margin: 4px 0 12px; }
+    .subtitle { color: #444; font-size: 15px; margin: 0 0 4px; }
+    .byline { color: #888; font-size: 13px; font-style: italic; margin: 0 0 20px; }
+    h1.level { letter-spacing: 3px; color: #2b6cb0; margin: 4px 0 8px; }
     table.grid { border-collapse: collapse; margin-bottom: 16px; }
     td { width: 30px; height: 30px; padding: 0; }
     td.block { border: none; }
@@ -244,6 +334,7 @@ PLAY_PAGE = """
     td.revealed input { color: #744210; font-weight: bold; }
     .score { font-size: 18px; font-weight: bold; }
     .flash { color: #2f855a; font-weight: bold; }
+    .clock { font-size: 26px; font-weight: bold; color: #c05621; }
     .reveal { font-size: 12px; padding: 2px 6px; }
     .tick { color: #2f855a; font-weight: bold; font-size: 12px; }
     table.board { border-collapse: collapse; margin-top: 6px; }
@@ -251,15 +342,72 @@ PLAY_PAGE = """
                                      text-align: left; font-size: 14px; }
     table.board tr.me { background: #e6fffa; font-weight: bold; }
     button { font-size: 16px; padding: 8px 16px; }
+    .roundbox { border: 1px solid #ccc; border-radius: 6px; padding: 10px 12px;
+                margin-bottom: 8px; }
+    .roundbox.live { border: 2px solid #2f855a; background: #f0fff4; }
+    .roundbox .tag { font-size: 12px; font-weight: bold; color: #2f855a; }
+    .roundbox .info { font-size: 13px; color: #555; }
+    .hint { font-size: 13px; color: #666; }
+    .donebox { background: #f0fff4; border: 2px solid #2f855a; border-radius: 6px;
+               padding: 10px 12px; color: #22543d; font-weight: bold; }
     ul { padding-left: 18px; }
     li { margin-bottom: 6px; }
-  </style>
+"""
+
+JOIN_PAGE = """
+<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>{style}</style>
+</head>
+<body>
+  <h1>Microeconomics Crossword Puzzle!</h1>
+  <p class="byline">- Myra Chhabra</p>
+  <p class="subtitle">Three rounds. Fastest correct answers win.</p>
+  <p class="subtitle">Once you join, keep this page open, the next round starts automatically.</p>
+  <form method="POST" action="/join">
+    <p><input name="name" placeholder="Your name"></p>
+    <p><button type="submit">Join</button></p>
+  </form>
+  <p style="color:red">{message}</p>
+</body>
+</html>
+"""
+
+WAIT_PAGE = """
+<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="5">
+  <style>{style}</style>
+</head>
+<body>
+  <h2>Hello {name}</h2>
+  <p class="score">Score: {score}</p>
+  <h3>{headline}</h3>
+  <p>This page checks for the next round every few seconds. Leave it open.</p>
+  <h3>Leaderboard</h3>
+  {board}
+</body>
+</html>
+"""
+
+PLAY_PAGE = """
+<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>{style}</style>
 </head>
 <body>
   <h2>Hello {name}</h2>
   <h1 class="level">{level}</h1>
+  <p class="clock">Time left: <span id="clock">{left}</span></p>
   <p class="score">Score: {score}</p>
   <p class="flash">{flash}</p>
+  {done}
   <form method="POST" action="/check" id="playform">
     {grid}
     <p><button type="submit">Check my answers</button></p>
@@ -276,31 +424,73 @@ PLAY_PAGE = """
         }
       });
     });
+
+    let left = {left};
+    const clock = document.getElementById("clock");
+    setInterval(function () {
+      left = left - 1;
+      if (left <= 0) {
+        location.reload();
+        return;
+      }
+      const m = Math.floor(left / 60);
+      const s = left % 60;
+      clock.textContent = m + ":" + (s < 10 ? "0" + s : s);
+    }, 1000);
   </script>
 </body>
 </html>
 """
 
+HOST_PAGE = """
+<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="3">
+  <style>{style}</style>
+</head>
+<body>
+  <h1>Teacher screen</h1>
+  <p class="clock">{status}</p>
+  <p>{count} players joined. {progress}</p>
+  <form method="POST" action="/host/start?pin={pin}">
+    {buttons}
+  </form>
+  <p class="hint">Starting a round ends whichever round is running, so you can
+     move on early whenever most people have finished.</p>
+  <h3>Leaderboard</h3>
+  {board}
+  <h3>Answer key</h3>
+  <p style="font-size:13px">{answers}</p>
+</body>
+</html>
+"""
 
-def join_page(message=""):
-    return JOIN_PAGE.replace("{message}", message)
 
+def page(template, **values):
+    html = template.replace("{style}", STYLE)
+    for name in values:
+        html = html.replace("{" + name + "}", str(values[name]))
+    return html
+
+
+# ---------------------------------------------------------------- routes
 
 @app.route("/")
 def home():
-    return join_page()
+    return page(JOIN_PAGE, message="")
 
 
 @app.route("/join", methods=["POST"])
 def join():
     name = request.form["name"].strip()
     if name == "":
-        return join_page("Please enter your name.")
+        return page(JOIN_PAGE, message="Please enter your name.")
 
     player_id = uuid.uuid4().hex
-    players[player_id] = {"name": name, "score": 0, "letters": {},
-                          "solved": [], "revealed": [], "wrong": {}, "message": "",
-                          "started": time.time(), "last_correct": None}
+    players[player_id] = {"name": name, "score": 0, "rounds": {},
+                          "message": "", "last_correct": None, "round_seconds": {}}
 
     response = make_response(redirect("/play"))
     response.set_cookie("player_id", player_id)
@@ -314,16 +504,38 @@ def play():
         return redirect("/")
 
     player = players[player_id]
-    page = PLAY_PAGE.replace("{name}", player["name"])
-    page = page.replace("{level}", LEVEL)
-    page = page.replace("{score}", str(player["score"]))
-    page = page.replace("{flash}", player["message"])
+
+    if not round_is_live():
+        if game["round"] is None:
+            headline = "Waiting for the round to start"
+        else:
+            headline = "Time is up for this round"
+        return page(WAIT_PAGE, name=player["name"], score=player["score"],
+                    headline=headline, board=leaderboard_html(player))
+
+    puzzle = PUZZLES[game["round"]]
+    progress = progress_for(player, game["round"])
+    flash = player["message"]
     player["message"] = ""
-    page = page.replace("{grid}", grid_html(player["letters"], solved_cells(player),
-                                            revealed_cells(player)))
-    page = page.replace("{clues}", clue_html("across", player) + clue_html("down", player))
-    page = page.replace("{board}", leaderboard_html(player))
-    return page
+
+    entries = find_entries(puzzle)
+    if len(progress["solved"]) == len(entries):
+        done = ("<p class='donebox'>You have finished this round. "
+                "The next round will start shortly.</p>")
+    else:
+        done = ""
+
+    return page(PLAY_PAGE,
+                name=player["name"],
+                done=done,
+                level=puzzle["level"] + " - " + str(puzzle["points"]) + " points a word",
+                left=seconds_left(),
+                score=player["score"],
+                flash=flash,
+                grid=grid_html(puzzle, progress),
+                clues=(clue_html(puzzle, progress, "across")
+                       + clue_html(puzzle, progress, "down")),
+                board=leaderboard_html(player))
 
 
 @app.route("/check", methods=["POST"])
@@ -333,48 +545,59 @@ def check():
         return redirect("/")
 
     player = players[player_id]
+
+    if not round_is_live():
+        player["message"] = "That round is closed."
+        return redirect("/play")
+
+    puzzle = PUZZLES[game["round"]]
+    entries = find_entries(puzzle)
+    progress = progress_for(player, game["round"])
+    grid = puzzle["grid"]
+
     asked = request.form.get("reveal", "")
 
-    for r in range(ROWS):
-        for c in range(COLS):
-            if GRID[r][c] == ".":
+    for r in range(len(grid)):
+        for c in range(len(grid[0])):
+            if grid[r][c] == ".":
                 continue
             key = str(r) + "-" + str(c)
             letter = request.form.get(key, "").strip().upper()
             if not letter.isalpha():
                 letter = ""
-            player["letters"][key] = letter
+            progress["letters"][key] = letter
 
     gained = 0
     lost = 0
     revealed_now = 0
 
     if asked != "":
-        for entry in find_entries():
-            if entry_key(entry) == asked and asked not in player["solved"]:
+        for entry in entries:
+            if entry_key(entry) == asked and asked not in progress["solved"]:
                 for i, cell in enumerate(cells_of(entry)):
-                    player["letters"][cell] = entry["answer"][i]
-                player["solved"].append(asked)
-                player["revealed"].append(asked)
+                    progress["letters"][cell] = entry["answer"][i]
+                progress["solved"].append(asked)
+                progress["revealed"].append(asked)
                 player["score"] -= REVEAL_PENALTY
                 revealed_now += REVEAL_PENALTY
 
-    for entry in find_entries():
+    for entry in entries:
         key = entry_key(entry)
-        if key in player["solved"]:
+        if key in progress["solved"]:
             continue
 
-        guess = typed_word(player["letters"], entry)
+        guess = typed_word(progress["letters"], entry)
         if len(guess) < len(entry["answer"]):
             continue
 
         if guess == entry["answer"]:
-            player["solved"].append(key)
-            player["score"] += POINTS_PER_WORD
+            progress["solved"].append(key)
+            player["score"] += puzzle["points"]
             player["last_correct"] = time.time()
-            gained += POINTS_PER_WORD
+            player["round_seconds"][game["round"]] = time.time() - game["started"]
+            gained += puzzle["points"]
         else:
-            tried = player["wrong"].setdefault(key, [])
+            tried = progress["wrong"].setdefault(key, [])
             if guess not in tried:
                 tried.append(guess)
                 player["score"] -= WRONG_PENALTY
@@ -389,14 +612,88 @@ def check():
     if lost > 0:
         message += "-" + str(lost) + " for wrong words. "
     if revealed_now > 0:
-        message += "-" + str(revealed_now) + " for revealing an answer. "
-    if len(player["solved"]) == len(find_entries()):
-        message += ("Puzzle complete in " + format_time(elapsed_seconds(player))
-                    + " with " + str(len(player["revealed"])) + " revealed.")
+        message += "-" + str(revealed_now) + " for revealing. "
+    if len(progress["solved"]) == len(entries):
+        message += ("Round complete with " + str(len(progress["revealed"]))
+                    + " revealed.")
 
     player["message"] = message.strip()
-
     return redirect("/play")
 
 
-app.run(host="0.0.0.0", port=5000, use_reloader=True)
+# ---------------------------------------------------------------- teacher
+
+@app.route("/host")
+def host():
+    if request.args.get("pin") != HOST_PIN:
+        return "<h2>Add ?pin=YOURPIN to the address</h2>", 403
+
+    if game["round"] is None:
+        status = "No round running"
+    elif seconds_left() > 0:
+        status = "Round " + str(game["round"] + 1) + " - " + format_time(seconds_left()) + " left"
+    else:
+        status = "Round " + str(game["round"] + 1) + " has finished"
+
+    buttons = ""
+    for i, puzzle in enumerate(PUZZLES):
+        live = (game["round"] == i and seconds_left() > 0)
+        buttons += "<div class='roundbox live'>" if live else "<div class='roundbox'>"
+        if live:
+            buttons += "<div class='tag'>RUNNING NOW</div>"
+        buttons += "<b>" + puzzle["name"] + "</b>"
+        buttons += ("<div class='info'>" + str(puzzle["minutes"]) + " minutes, "
+                    + str(puzzle["points"]) + " points a word, "
+                    + str(finished_count(i)) + " of " + str(len(players))
+                    + " players finished it</div>")
+        label = "Restart this round" if live else "Start this round"
+        buttons += ("<p><button name='round' value='" + str(i) + "'>"
+                    + label + "</button></p></div>")
+
+    buttons += ("<p><button name='round' value='stop'>End the round now"
+                " (send everyone to the leaderboard)</button></p>")
+    buttons += "<p><button name='round' value='reset'>Reset all scores</button></p>"
+
+    answers = ""
+    for puzzle in PUZZLES:
+        answers += "<b>" + puzzle["name"] + ":</b> "
+        words = []
+        for entry in find_entries(puzzle):
+            words.append(str(entry["number"]) + entry["direction"][0].upper()
+                         + " " + entry["answer"])
+        answers += ", ".join(words) + "<br>"
+
+    if game["round"] is None:
+        progress_line = ""
+    else:
+        progress_line = (str(finished_count(game["round"])) + " have finished this round.")
+
+    return page(HOST_PAGE, status=status, count=len(players), pin=HOST_PIN,
+                progress=progress_line, buttons=buttons,
+                board=leaderboard_html(None), answers=answers)
+
+
+@app.route("/host/start", methods=["POST"])
+def host_start():
+    if request.args.get("pin") != HOST_PIN:
+        return "no", 403
+
+    choice = request.form.get("round", "")
+
+    if choice == "stop":
+        game["round"] = None
+        game["started"] = 0
+    elif choice == "reset":
+        players.clear()
+        game["round"] = None
+        game["started"] = 0
+    elif choice.isdigit() and int(choice) < len(PUZZLES):
+        game["round"] = int(choice)
+        game["started"] = time.time()
+
+    return redirect("/host?pin=" + HOST_PIN)
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, use_reloader=True)
